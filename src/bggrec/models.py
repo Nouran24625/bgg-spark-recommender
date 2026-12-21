@@ -137,9 +137,7 @@ def fit_item_cf(train_c, user_cap, min_support, shrink, top, seed):
              .filter(F.col("sim") > 0))
     sym = (sim.select(F.col("g1").alias("gid"), F.col("g2").alias("nbr"), "sim")
               .union(sim.select(F.col("g2").alias("gid"), F.col("g1").alias("nbr"), "sim")))
-    out = top_neighbours(sym, top)
-    capped.unpersist(); norms.unpersist()
-    return out
+    return top_neighbours(sym, top)
 
 
 # ------------------------------------------------------------------ 3. ALS
@@ -150,17 +148,20 @@ def make_als(rank, reg, iters, seed):
 
 
 class ALSRec:
+    """recommend() asks ALS for k + min(most games any of the users rated, max_candidates) games per user and
+    removes the ones already rated. The cap keeps the list small when a few users have rated thousands of
+    games; such a user can then get fewer than k recommendations."""
     name = "als"
 
-    def __init__(self, model, seen):
-        self.model, self.seen = model, seen
+    def __init__(self, model, seen, max_candidates: int = 1000):
+        self.model, self.seen, self.max_candidates = model, seen, max_candidates
 
     def predict(self, pairs):
         return self.model.transform(pairs.select("uid", "gid")).select(
             "uid", "gid", F.col("prediction").cast("double").alias("prediction"))
 
     def recommend(self, users, k):
-        n = k + max_seen(self.seen, users)
+        n = k + min(max_seen(self.seen, users), self.max_candidates)
         recs = self.model.recommendForUserSubset(users.select("uid"), n)
         flat = (recs.select("uid", F.explode("recommendations").alias("rec"))
                     .select("uid", F.col("rec.gid").alias("gid"), F.col("rec.rating").cast("double").alias("score")))
@@ -191,8 +192,9 @@ def tune_als(train, valid, ranks, regs, iters, seed) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------ 4. content-based
-def fit_content(games, game_map, top, max_dist, seed):
-    """TF-IDF item vectors (description + tags repeated 3x), LSH candidate pairs, exact cosine for candidates."""
+def fit_content(games, game_map, top, max_dist, seed, lsh_tables=2, bucket_scale=0.5):
+    """TF-IDF item vectors (description + tags repeated 3x), LSH candidate pairs, exact cosine for candidates.
+    Fewer hash tables and a narrower bucket give fewer candidate pairs (faster) but can miss some neighbours."""
     from pyspark.ml.feature import (BucketedRandomProjectionLSH, CountVectorizer, IDF, Normalizer,
                                     RegexTokenizer, StopWordsRemover)
     items = (games.join(game_map, games["id"] == game_map["game_id"]).select("gid", "description", "categories", "mechanics"))
@@ -214,10 +216,11 @@ def fit_content(games, game_map, top, max_dist, seed):
     nnz = F.udf(lambda v: int(v.numNonzeros()), "int")
     vec = vec.filter(nnz(F.col("vec")) > 0).persist(MEM_DISK)     # an all-zero vector is not a unit vector
     n_items, dim = vec.count(), len(cv.vocabulary)
-    print(f"  {n_items:,} games with a TF-IDF vector, vocabulary {dim:,} terms")
+    print(f"  {n_items:,} games with a TF-IDF vector, vocabulary {dim:,} terms; LSH: {lsh_tables} hash tables, "
+          f"bucket {bucket_scale} / sqrt(vocabulary)")
 
-    lsh = BucketedRandomProjectionLSH(inputCol="vec", outputCol="hashes", numHashTables=3,
-                                      bucketLength=0.7 / math.sqrt(dim), seed=seed)
+    lsh = BucketedRandomProjectionLSH(inputCol="vec", outputCol="hashes", numHashTables=lsh_tables,
+                                      bucketLength=bucket_scale / math.sqrt(dim), seed=seed)
     joined = lsh.fit(vec).approxSimilarityJoin(vec, vec, max_dist, distCol="dist")
     nb = (joined.select(F.col("datasetA.gid").alias("gid"), F.col("datasetB.gid").alias("nbr"), F.col("dist"))
                 .filter(F.col("gid") != F.col("nbr"))
@@ -227,5 +230,4 @@ def fit_content(games, game_map, top, max_dist, seed):
     n_pairs, n_with = out.count(), out.select("gid").distinct().count()
     print(f"  LSH neighbour table: {n_pairs:,} pairs, {n_with:,} of {n_items:,} games have at least one neighbour "
           f"(all-pairs space: {n_items * (n_items - 1):,})")
-    d.unpersist()
     return out
