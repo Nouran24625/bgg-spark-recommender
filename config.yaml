@@ -22,40 +22,6 @@ spark:
   checkpoint_dir: /content/spark-checkpoints
   local_dir: /content/spark-tmp
 
-seed: 42
-
-# Values for later phases (P2 to P5), kept here so they are set in one place.
-ingest:
-  # Decision 1: read the reviews CSV once (multiLine + escape='"'), then only Parquet.
-  reviews_parquet_files: 64
-dedup:
-  # Decision 6: with no timestamp, average a user's repeated ratings of the same game.
-  strategy: mean
-kcore:
-  min_user_ratings: 10
-  min_game_ratings: 20
-split:
-  test_fraction: 0.2
-  valid_fraction: 0.1   # Decision 3: ALS tuned by a manual grid loop on valid.parquet
-als:
-  ranks: [16, 32, 64]
-  reg_params: [0.03, 0.05, 0.1]
-  max_iter: 15
-  checkpoint_interval: 10
-item_cf:
-  min_support: 25
-  shrinkage: 50
-  top_neighbours: 50
-  k_predict: 30
-content:
-  k_predict: 20         # Decision 7: k most similar rated games for rating prediction
-eval:
-  k: 10
-  relevance_threshold: 8.0
-  ranking_user_sample: 20000
-  # Decision 5: users with no test rating >= threshold are left out of ranking metrics
-  # (kept in RMSE/MAE); the number left out is reported.
-  bootstrap_resamples: 1000
-scaling:
-  fractions: [0.1, 0.25, 0.5, 1.0]
-  als_shuffle_partitions: [8, 16, 32, 64]   # Decision 7
+# Model and evaluation parameters (sample fraction, k-core thresholds, split, ALS grid,
+# item CF, content LSH, K and the relevance threshold) are set in the parameter cell
+# (section 0.2) of notebooks/bgg_recommender.ipynb, not here.
