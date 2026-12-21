@@ -1,0 +1,61 @@
+# All paths and tunable values for the pipeline. Notebooks and src/ read only from here.
+
+# Shared Google Drive folder (both team members: My Drive/bgg, Shereen via a shortcut).
+# Override for local runs with the env var BGG_DATA_ROOT.
+data_root: /content/drive/MyDrive/bgg
+
+# Fast local disk on the Colab VM: raw CSVs are copied here once per session.
+# Override with the env var BGG_LOCAL_ROOT.
+local_root: /content/data
+
+raw:
+  # Switch to bgg-19m-reviews.csv if the 26M file is too heavy for Colab RAM (say so in the report).
+  reviews_csv: bgg-26m-reviews.csv
+  games_csv: games_detailed_info2025.csv
+
+spark:
+  app_name: bgg-recommender
+  master: "local[*]"
+  driver_memory: 10g
+  shuffle_partitions: 32
+  # Kept on local disk, not Drive: ALS checkpoints are many small files.
+  checkpoint_dir: /content/spark-checkpoints
+  local_dir: /content/spark-tmp
+
+seed: 42
+
+# Values for later phases (P2 to P5), kept here so they are set in one place.
+ingest:
+  # Decision 1: read the reviews CSV once (multiLine + escape='"'), then only Parquet.
+  reviews_parquet_files: 64
+dedup:
+  # Decision 6: with no timestamp, average a user's repeated ratings of the same game.
+  strategy: mean
+kcore:
+  min_user_ratings: 10
+  min_game_ratings: 20
+split:
+  test_fraction: 0.2
+  valid_fraction: 0.1   # Decision 3: ALS tuned by a manual grid loop on valid.parquet
+als:
+  ranks: [16, 32, 64]
+  reg_params: [0.03, 0.05, 0.1]
+  max_iter: 15
+  checkpoint_interval: 10
+item_cf:
+  min_support: 25
+  shrinkage: 50
+  top_neighbours: 50
+  k_predict: 30
+content:
+  k_predict: 20         # Decision 7: k most similar rated games for rating prediction
+eval:
+  k: 10
+  relevance_threshold: 8.0
+  ranking_user_sample: 20000
+  # Decision 5: users with no test rating >= threshold are left out of ranking metrics
+  # (kept in RMSE/MAE); the number left out is reported.
+  bootstrap_resamples: 1000
+scaling:
+  fractions: [0.1, 0.25, 0.5, 1.0]
+  als_shuffle_partitions: [8, 16, 32, 64]   # Decision 7
